@@ -1,0 +1,18 @@
+# Machine-specific setup
+android.cmake
+ash
+
+# Build output
+build/
+*.a
+*.o
+*.so
+*.d
+*.dSYM/
+
+# Generated C sources
+out.c
+
+# Local test suites
+tests/suites/*
+!tests/suites/.gitkeep
