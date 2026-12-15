@@ -7,6 +7,8 @@
 
 #include "quickjs.h"
 
+#include "duality_wasm.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -111,6 +113,7 @@ duality_t *duality_create(void)
                       JS_NewCFunction(h->ctx, duality_console_log, "log", 1));
     JS_SetPropertyStr(h->ctx, global_obj, "console", console);
     JS_FreeValue(h->ctx, global_obj);
+    duality_install_wasm(h->ctx);
 
     return h;
 }
