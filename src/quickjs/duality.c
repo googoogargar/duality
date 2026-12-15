@@ -8,6 +8,7 @@
 #include "quickjs.h"
 
 #include "duality_wasm.h"
+#include "shadowrealm.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -114,6 +115,7 @@ duality_t *duality_create(void)
     JS_SetPropertyStr(h->ctx, global_obj, "console", console);
     JS_FreeValue(h->ctx, global_obj);
     duality_install_wasm(h->ctx);
+    duality_install_shadowrealm(h->ctx);
 
     return h;
 }

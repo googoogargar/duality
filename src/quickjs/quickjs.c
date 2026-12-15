@@ -7564,6 +7564,62 @@ JSValue JS_GetGlobalObject(JSContext *ctx)
     return JS_DupValue(ctx, ctx->global_obj);
 }
 
+/* ---------------------------------------------------------------------- */
+/* Lightweight realm support (used by the ShadowRealm prototype).         */
+/*                                                                        */
+/* These helpers swap the two objects that give a JSContext its "global   */
+/* scope": global_obj (var declarations / identifier resolution) and      */
+/* global_var_obj (top-level let/const).  No new JSContext is created, so  */
+/* the new realm literally shares this instance; only the scope objects   */
+/* are replaced.                                                          */
+/*                                                                        */
+/* Ownership: both out_* values receive a new reference to the old scope  */
+/* objects; js_realm_restore_scope() consumes those references.  Keeping  */
+/* a reference while the swap is active is important: the old global      */
+/* must stay alive if a GC happens during the realm's evaluation.         */
+/* ---------------------------------------------------------------------- */
+
+void js_realm_swap_scope(JSContext *ctx, JSValueConst global,
+                         JSValueConst global_var,
+                         JSValue *out_old_global, JSValue *out_old_global_var)
+{
+    *out_old_global = JS_DupValue(ctx, ctx->global_obj);
+    *out_old_global_var = JS_DupValue(ctx, ctx->global_var_obj);
+    JS_FreeValue(ctx, ctx->global_obj);
+    JS_FreeValue(ctx, ctx->global_var_obj);
+    ctx->global_obj = JS_DupValue(ctx, global);
+    ctx->global_var_obj = JS_DupValue(ctx, global_var);
+}
+
+void js_realm_restore_scope(JSContext *ctx, JSValue old_global,
+                            JSValue old_global_var)
+{
+    JS_FreeValue(ctx, ctx->global_obj);
+    JS_FreeValue(ctx, ctx->global_var_obj);
+    ctx->global_obj = old_global;
+    ctx->global_var_obj = old_global_var;
+}
+
+/* A realm global must be a real global object, not a plain object: the
+ * compiler stores global `var` references in u.global_object which ordinary
+ * objects don't have (see js_closure_define_global_var). */
+JSValue js_realm_new_global_object(JSContext *ctx, JSValueConst proto)
+{
+    JSValue obj, uninitialized_vars;
+
+    obj = JS_NewObjectProtoClassAlloc(ctx, proto, JS_CLASS_GLOBAL_OBJECT, 64);
+    if (JS_IsException(obj))
+        return obj;
+    uninitialized_vars = JS_NewObjectProtoClassAlloc(ctx, JS_NULL,
+                                                     JS_CLASS_OBJECT, 4);
+    if (JS_IsException(uninitialized_vars)) {
+        JS_FreeValue(ctx, obj);
+        return JS_EXCEPTION;
+    }
+    JS_VALUE_GET_OBJ(obj)->u.global_object.uninitialized_vars = uninitialized_vars;
+    return obj;
+}
+
 /* WARNING: obj is freed */
 JSValue JS_Throw(JSContext *ctx, JSValue obj)
 {

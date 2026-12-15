@@ -73,6 +73,7 @@ set(WASM3_SOURCES
 add_library(duality STATIC
     "${QJS_SRC_DIR}/duality.c"
     "${QJS_SRC_DIR}/duality_wasm.c"
+    "${QJS_SRC_DIR}/shadowrealm.c"
     "${QJS_SRC_DIR}/cutils.c"
     "${QJS_SRC_DIR}/dtoa.c"
     "${QJS_SRC_DIR}/libregexp.c"
