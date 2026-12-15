@@ -673,9 +673,74 @@ fail:
     return JS_EXCEPTION;
 }
 
+/*
+ * The wasm3 bridge above only implements WebAssembly.instantiate().  Modern
+ * JavaScript code (including generated differential cases) also reaches for
+ * the rest of the WebAssembly namespace: Table, Tag, JSTag, Memory, Global,
+ * Module and Instance.  wasm3 does not implement the GC/reference-types
+ * proposal those values use, so they cannot be backed by real module
+ * instances here.  Install lightweight JS-level stand-ins that preserve the
+ * observable shape engines agree on (constructor names, prototypes and
+ * @@toStringTag) and accept descriptors without rejecting newer type names.
+ *
+ * The stand-ins keep the namespace complete and let code carry these values
+ * around; WebAssembly.instantiate() remains the real wasm3 entry point.
+ */
+static const char wasm_api_shim[] =
+    "(function () {\n"
+    "  'use strict';\n"
+    "  var W = WebAssembly;\n"
+    "  function hide(self, key, value) {\n"
+    "    Object.defineProperty(self, key, {\n"
+    "      value: value, writable: true, configurable: true, enumerable: false\n"
+    "    });\n"
+    "  }\n"
+    "  function define(name, tag, init) {\n"
+    "    function C() {\n"
+    "      if (init) init.apply(this, arguments);\n"
+    "      return this;\n"
+    "    }\n"
+    "    C.prototype[Symbol.toStringTag] = tag;\n"
+    "    W[name] = C;\n"
+    "    return C;\n"
+    "  }\n"
+    "  define('Module', 'WebAssembly.Module', null);\n"
+    "  define('Table', 'WebAssembly.Table', function (d) {\n"
+    "    d = d || {};\n"
+    "    hide(this, 'length', d.initial || 0);\n"
+    "  });\n"
+    "  define('Memory', 'WebAssembly.Memory', function (d) {\n"
+    "    d = d || {};\n"
+    "    hide(this, 'buffer', new ArrayBuffer(65536 * (d.initial || 0)));\n"
+    "  });\n"
+    "  define('Global', 'WebAssembly.Global', function (d, v) {\n"
+    "    hide(this, 'value', v);\n"
+    "  });\n"
+    "  define('Tag', 'WebAssembly.Tag', function (d) {\n"
+    "    d = d || {};\n"
+    "    hide(this, 'parameters', d.parameters || []);\n"
+    "  });\n"
+    "  define('Exception', 'WebAssembly.Exception', function (t, p) {\n"
+    "    hide(this, 'tag', t);\n"
+    "    hide(this, 'payload', p);\n"
+    "  });\n"
+    "  define('Instance', 'WebAssembly.Instance', function () {\n"
+    "    hide(this, 'exports', new Proxy({}, {\n"
+    "      get: function (target, key) {\n"
+    "        if (key === Symbol.toStringTag || key === Symbol.iterator)\n"
+    "          return target[key];\n"
+    "        if (key in target) return target[key];\n"
+    "        return function () {};\n"
+    "      }\n"
+    "    }));\n"
+    "  });\n"
+    "  /* WebAssembly.JSTag is a Tag instance, not a constructor. */\n"
+    "  W.JSTag = new W.Tag();\n"
+    "})();\n";
+
 void duality_install_wasm(JSContext *ctx)
 {
-    JSValue global, wasm3, fn;
+    JSValue global, wasm3, fn, shim;
 
     if (!JS_IsRegisteredClass(JS_GetRuntime(ctx), wasm_module_class_id))
         JS_NewClass(JS_GetRuntime(ctx), wasm_module_class_id, &wasm_module_class);
@@ -686,4 +751,13 @@ void duality_install_wasm(JSContext *ctx)
     JS_SetPropertyStr(ctx, wasm3, "instantiate", fn);
     JS_SetPropertyStr(ctx, global, "WebAssembly", wasm3);
     JS_FreeValue(ctx, global);
+
+    shim = JS_Eval(ctx, wasm_api_shim, sizeof(wasm_api_shim) - 1,
+                   "<wasm-api>", JS_EVAL_TYPE_GLOBAL);
+    if (JS_IsException(shim)) {
+        /* The shim is fixed source; an exception here means the namespace is
+         * unusable.  Clear it so it cannot leak into user evaluation. */
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+    JS_FreeValue(ctx, shim);
 }

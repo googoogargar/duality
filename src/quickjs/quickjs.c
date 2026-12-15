@@ -770,7 +770,11 @@ typedef struct JSProxyData {
 
 typedef struct JSArrayBuffer {
     int byte_length; /* 0 if detached */
-    int max_byte_length; /* -1 if not resizable; >= byte_length otherwise */
+    /* -1 if not resizable; >= byte_length otherwise.  The backing store is
+     * still limited to 2 GB (see js_array_buffer_constructor3), but a
+     * resizable buffer may declare a larger maxByteLength without allocating
+     * it, so this field has to hold values beyond INT32_MAX. */
+    int64_t max_byte_length;
     uint8_t detached;
     uint8_t immutable;
     uint8_t shared; /* if shared, the array buffer cannot be detached */
@@ -61144,7 +61148,11 @@ static JSValue js_array_buffer_constructor3(JSContext *ctx,
         JS_ThrowRangeError(ctx, "invalid array buffer length");
         goto fail;
     }
-    if (max_len && *max_len > INT32_MAX) {
+    /* maxByteLength is only a bound: unlike byte_length it does not need an
+     * allocation of that size, so allow it up to (but not including)
+     * UINT32_MAX.  UINT32_MAX is reserved as the bytecode sentinel for
+     * "not resizable" (see JS_WriteArrayBuffer/JS_ReadArrayBuffer). */
+    if (max_len && *max_len >= UINT32_MAX) {
         JS_ThrowRangeError(ctx, "invalid max array buffer length");
         goto fail;
     }
